@@ -1,0 +1,283 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 / Global Safety Net: default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Hardened Primitives
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentUserExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        || existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isValidCategory(category) {
+      return category is string
+        && category.size() <= 32
+        && category in [
+          'makanan',
+          'transportasi',
+          'belanja',
+          'tagihan',
+          'kesehatan',
+          'hiburan',
+          'lainnya'
+        ];
+    }
+
+    function isValidPaymentMethod(method) {
+      return method is string
+        && method.size() <= 32
+        && method in [
+          'tunai',
+          'qris',
+          'debit',
+          'kredit',
+          'ewallet',
+          'transfer'
+        ];
+    }
+
+    // =========================================================================
+    // Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && (!('email' in data) || (data.email is string && data.email.size() <= 150))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidExpense(data, userId, expenseId) {
+      return data.keys().hasAll([
+          'id',
+          'userId',
+          'title',
+          'amount',
+          'category',
+          'paymentMethod',
+          'date',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'amount',
+          'category',
+          'paymentMethod',
+          'date',
+          'note',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == expenseId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 120
+        && data.amount is number
+        && data.amount > 0
+        && data.amount <= 1000000000
+        && isValidCategory(data.category)
+        && isValidPaymentMethod(data.paymentMethod)
+        && data.date is string
+        && data.date.size() == 10
+        && data.date.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.note is string
+        && data.note.size() <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBudgetSettings(data, userId) {
+      return data.keys().hasAll([
+          'userId',
+          'dailyLimit',
+          'monthlyLimit',
+          'defaultPaymentMethod',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'dailyLimit',
+          'monthlyLimit',
+          'defaultPaymentMethod',
+          'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.userId == request.auth.uid
+        && data.dailyLimit is number
+        && data.dailyLimit >= 0
+        && data.dailyLimit <= 1000000000
+        && data.monthlyLimit is number
+        && data.monthlyLimit >= 0
+        && data.monthlyLimit <= 10000000000
+        && isValidPaymentMethod(data.defaultPaymentMethod)
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // User profile (PII isolated to owner only, no listing allowed)
+    match /users/{userId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && (resource == null || existing().uid == request.auth.uid);
+
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly(['updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && existing().uid == request.auth.uid;
+
+      // Daily expenses subcollection
+      match /expenses/{expenseId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(expenseId)
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(expenseId)
+          && isValidExpense(incoming(), userId, expenseId)
+          && incoming().createdAt == request.time
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(expenseId)
+          && isValidExpense(incoming(), userId, expenseId)
+          && incoming().id == existing().id
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && parentUserExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'amount',
+              'category',
+              'paymentMethod',
+              'date',
+              'note',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(expenseId)
+          && existing().userId == request.auth.uid;
+      }
+
+      // User budget & sync settings subcollection (strictly 'budget' document)
+      match /settings/{settingId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && settingId == 'budget'
+          && (resource == null || existing().userId == request.auth.uid);
+
+        allow list: if isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && settingId == 'budget'
+          && isValidBudgetSettings(incoming(), userId)
+          && parentUserExists(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && settingId == 'budget'
+          && isValidBudgetSettings(incoming(), userId)
+          && incoming().userId == existing().userId
+          && parentUserExists(userId)
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'dailyLimit',
+              'monthlyLimit',
+              'defaultPaymentMethod',
+              'updatedAt'
+            ])
+          );
+
+        allow delete: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && settingId == 'budget'
+          && existing().userId == request.auth.uid;
+      }
+    }
+  }
+}

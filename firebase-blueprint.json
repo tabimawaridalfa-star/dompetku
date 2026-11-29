@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Profil pengguna pribadi untuk sinkronisasi akun cloud (terisolasi khusus pemilik).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID unik pengguna Firebase Auth."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Nama tampilan pengguna."
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 150,
+          "format": "email",
+          "description": "Alamat email pengguna (PII, hanya dapat dibaca pemilik)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat profil dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu server saat profil terakhir diperbarui."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Catatan satu transaksi pengeluaran harian milik pengguna.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "ID dokumen transaksi pengeluaran."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik transaksi."
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Judul atau deskripsi singkat pengeluaran."
+        },
+        "amount": {
+          "type": "number",
+          "description": "Nominal pengeluaran dalam Rupiah (lebih dari 0, maksimal 1.000.000.000)."
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "makanan",
+            "transportasi",
+            "belanja",
+            "tagihan",
+            "kesehatan",
+            "hiburan",
+            "lainnya"
+          ],
+          "description": "Kategori pengeluaran."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "tunai",
+            "qris",
+            "debit",
+            "kredit",
+            "ewallet",
+            "transfer"
+          ],
+          "description": "Metode pembayaran yang digunakan."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Tanggal transaksi dalam format YYYY-MM-DD."
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Catatan opsional transaksi."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat transaksi dibuat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat transaksi terakhir diperbarui."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "title",
+        "amount",
+        "category",
+        "paymentMethod",
+        "date",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BudgetSettings": {
+      "title": "BudgetSettings",
+      "description": "Pengaturan batas anggaran harian dan bulanan milik pengguna.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID pemilik pengaturan anggaran."
+        },
+        "dailyLimit": {
+          "type": "number",
+          "description": "Target batas pengeluaran harian dalam Rupiah."
+        },
+        "monthlyLimit": {
+          "type": "number",
+          "description": "Target batas pengeluaran bulanan dalam Rupiah."
+        },
+        "defaultPaymentMethod": {
+          "type": "string",
+          "enum": [
+            "tunai",
+            "qris",
+            "debit",
+            "kredit",
+            "ewallet",
+            "transfer"
+          ],
+          "description": "Metode pembayaran bawaan untuk formulir input cepat."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server saat pengaturan terakhir diperbarui."
+        }
+      },
+      "required": [
+        "userId",
+        "dailyLimit",
+        "monthlyLimit",
+        "defaultPaymentMethod",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Dokumen profil pengguna privat (PII terisolasi hanya untuk pemilik)."
+    },
+    "/users/{userId}/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Subkoleksi transaksi pengeluaran harian milik pengguna."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/BudgetSettings" },
+      "description": "Subkoleksi pengaturan anggaran dan preferensi sinkronisasi milik pengguna (dokumen 'budget')."
+    }
+  }
+}
